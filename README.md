@@ -1,3 +1,7 @@
+## Amanfucci Store for Android
+
+[Store setup, automatic updates and building the APK](store/README.md). This fork ships a separate store for the nine signed amanfucci apps. The upstream client documentation follows.
+
 # F-Droid Client
 
 [![build status](https://gitlab.com/fdroid/fdroidclient/badges/master/pipeline.svg)](https://gitlab.com/fdroid/fdroidclient/-/jobs)
