@@ -69,6 +69,7 @@ internal fun Context.commit(asset: Asset, file: File, apk: Identity, automatic: 
             require(!Thread.currentThread().isInterrupted)
             if (automatic) require(settings.getBoolean("auto", false) && installed(app) == current)
             require(settings.edit().putInt("session.${app.id}", sessionId)
+                .putString("pending.${app.id}", asset.hash)
                 .putLong("started.${app.id}", System.currentTimeMillis())
                 .putString("status.${app.id}", "Waiting for Android").commit())
             session.commit(callback.intentSender)
@@ -123,8 +124,9 @@ class InstallResult : BroadcastReceiver() {
             PackageInstaller.STATUS_FAILURE_STORAGE -> "Free up space and retry"
             else -> "Installation failed · retry"
         }
-        prefs.edit().remove("session.${app.id}").putString("status.${app.id}", message)
-            .putBoolean("manual.${app.id}", status != PackageInstaller.STATUS_SUCCESS).apply()
+        val skipped = if (status == PackageInstaller.STATUS_SUCCESS) null else prefs.getString("pending.${app.id}", null)
+        prefs.edit().remove("session.${app.id}").remove("pending.${app.id}")
+            .putString("status.${app.id}", message).putString("manual.${app.id}", skipped).apply()
         requireNotNull(context.getSystemService(NotificationManager::class.java)).cancel(app.ordinal + 1)
         if (StoreActivity.visible == null) context.notifyUser(app, message)
     }

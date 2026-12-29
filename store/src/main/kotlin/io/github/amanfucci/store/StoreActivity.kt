@@ -198,10 +198,12 @@ class StoreActivity : Activity(), SharedPreferences.OnSharedPreferenceChangeList
             val incompatible = installed != null && (installed.signer != SIGNER || installed.debug)
             if (installed != null) count++
             val release = settings.getString("release.${app.id}", null)
+            val status = settings.getString("status.${app.id}", null)
             line.text = when {
                 incompatible -> "Different signing key"
-                else -> activity[app] ?: settings.getString("status.${app.id}", null)
-                    ?: release?.let { "Release $it" } ?: "Signed GitHub builds"
+                app in activity -> activity[app]
+                installed == null && status in listOf("Installed", "Up to date") -> release ?: "Ready to install"
+                else -> listOfNotNull(release?.let { "v$it" }, status).joinToString(" · ").ifEmpty { "Signed GitHub builds" }
             }
             button.text = when {
                 app in tasks -> "Cancel"
@@ -227,7 +229,7 @@ class StoreActivity : Activity(), SharedPreferences.OnSharedPreferenceChangeList
             for (app in App.entries) {
                 try {
                     val asset = Releases.latest(app)
-                    context.settings.edit().putString("release.${app.id}", asset.label).apply()
+                    context.remember(asset)
                 } catch (_: Exception) {
                     failed = true
                 }

@@ -30,6 +30,14 @@ internal fun Context.schedule(enabled: Boolean): Boolean {
     return scheduled
 }
 
+internal fun Context.remember(asset: Asset) {
+    val id = asset.app.id
+    val change = settings.edit().putString("release.$id", asset.label).putString("hash.$id", asset.hash)
+    if (settings.getString("hash.$id", null) != asset.hash && !settings.contains("session.$id"))
+        change.remove("status.$id")
+    change.apply()
+}
+
 internal fun Context.update(app: App, automatic: Boolean, progress: (String) -> Unit) {
     val current = installed(app)
     if (automatic && (current == null || !settings.getBoolean("auto", false))) return
@@ -41,20 +49,25 @@ internal fun Context.update(app: App, automatic: Boolean, progress: (String) -> 
         if (automatic && System.currentTimeMillis() - settings.getLong("started.${app.id}", 0) < 86400000L) return
         forget(app)
         if (automatic) {
-            settings.edit().putBoolean("manual.${app.id}", true).apply()
+            settings.edit().putString("manual.${app.id}", settings.getString("pending.${app.id}", null))
+                .remove("pending.${app.id}").putString("status.${app.id}", "Timed out · retry").apply()
             notifyUser(app, "Installation timed out. Open the store to retry.")
             return
         }
     }
-    if (automatic && settings.getBoolean("manual.${app.id}", false)) return
-    if (!automatic) settings.edit().remove("manual.${app.id}").apply()
-    progress("Checking release…")
     val asset = Releases.latest(app)
+    remember(asset)
+    if (automatic && settings.getString("manual.${app.id}", null) == asset.hash) return
+    settings.edit().remove("manual.${app.id}").apply()
     val key = "version.${app.id}.${asset.hash}"
     val code = settings.getLong(key, -1)
-    settings.edit().putString("release.${app.id}", asset.label).apply()
+    val needsUser = automatic && (Build.VERSION.SDK_INT < 31 || !packageManager.canRequestPackageInstalls())
     if (current != null && code in 1..current.code) {
         progress("Up to date")
+        return
+    }
+    if (needsUser && code > 0) {
+        progress("Update available")
         return
     }
     val file = File.createTempFile("update-", ".apk", cacheDir)
@@ -69,7 +82,7 @@ internal fun Context.update(app: App, automatic: Boolean, progress: (String) -> 
             progress("Up to date")
             return
         }
-        if (automatic && (Build.VERSION.SDK_INT < 31 || !packageManager.canRequestPackageInstalls())) {
+        if (needsUser) {
             progress("Update available")
             notifyUser(app, "Open the store to install ${asset.label}")
             return
