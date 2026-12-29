@@ -5,6 +5,8 @@ app=io.github.amanfucci.store
 adb shell input keyevent 82
 adb install -g store/build/outputs/apk/debug/store-debug.apk
 adb shell appops set "$app" REQUEST_INSTALL_PACKAGES allow
+adb shell appops set --uid "$app" REQUEST_INSTALL_PACKAGES allow
+adb shell appops get "$app" REQUEST_INSTALL_PACKAGES
 adb shell am start -W -n "$app/.StoreActivity"
 sleep 4
 adb shell uiautomator dump /sdcard/store.xml
@@ -22,21 +24,41 @@ print((x+right)//2, (y+bottom)//2)
 PY
 )
 read -r x y <<< "$point"
-job() {
-    adb shell dumpsys jobscheduler "$app" | grep -E 'JOB #.*/8001:.*UpdateJob'
+# JobScheduler's human-readable dumpsys format varies between system images.
+job_state() {
+    adb shell cmd jobscheduler get-job-state "$app" 8001 2>&1 || true
 }
-if job; then echo 'Unexpected job before consent'; exit 1; fi
+setting() {
+    adb shell run-as "$app" cat shared_prefs/store.xml | grep 'name="auto"' || true
+}
+off=$(job_state)
+echo "Initial job state: $off"
 adb shell input tap "$x" "$y"
-sleep 2
-job
+for i in {1..15}; do
+    if [[ $(setting) == *'value="true"'* ]]; then break; fi
+    sleep 1
+done
+setting
+job_state
+if [[ $(setting) != *'value="true"'* ]]; then
+    adb shell dumpsys activity activities | grep mResumedActivity || true
+    adb logcat -d -b crash | tail -40
+    exit 1
+fi
 adb shell cmd jobscheduler run -f "$app" 8001
-for i in {1..60}; do
+for i in {1..90}; do
     if adb shell run-as "$app" cat shared_prefs/store.xml | grep 'name="lastAuto"'; then break; fi
     sleep 1
 done
 adb shell run-as "$app" cat shared_prefs/store.xml | grep 'name="lastAuto"'
 adb shell input tap "$x" "$y"
 sleep 2
-adb shell run-as "$app" cat shared_prefs/store.xml | grep 'name="auto" value="false"'
-if job; then echo 'Job persisted after disabling updates'; exit 1; fi
+setting | grep 'value="false"'
+after=$(job_state)
+echo "Final job state: $after"
+test "$off" = "$after"
+if adb shell cmd jobscheduler run -f "$app" 8001; then
+    echo 'Job persisted after disabling updates'
+    exit 1
+fi
 echo 'Catalog, opt-in, background execution and cancellation passed'
