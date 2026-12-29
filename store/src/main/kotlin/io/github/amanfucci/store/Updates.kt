@@ -76,18 +76,31 @@ internal fun Context.update(app: App, automatic: Boolean, checkOnly: Boolean = f
             return
         }
     }
-    val asset = Releases.latest(app)
+    val target = when {
+        app == App.Store -> App.Store
+        else -> {
+            val catalog = CatalogRepository.cached(this)
+            if (catalog != null) catalog.resolveSelection(app)
+            else if (settings.getLong("catalogGeneration", 0) == 0L && app.listing == null) app
+            else throw CatalogChanged()
+        }
+    }
+    val asset = Releases.latest(target)
     remember(asset)
     if (automatic && settings.getString("manual.${app.id}", null) == asset.hash) return
     if (!checkOnly) settings.edit().remove("manual.${app.id}").apply()
     val key = "version.${app.id}.${asset.hash}"
-    val code = settings.getLong(key, -1)
+    val code = asset.code ?: settings.getLong(key, -1)
     val needsUser = checkOnly || (automatic && (Build.VERSION.SDK_INT < 31 || !packageManager.canRequestPackageInstalls()))
     if (current != null && code in 1..current.code) {
         progress("Up to date")
         return
     }
     if (needsUser && code > 0) {
+        if (automatic && settings.getString("notified.${app.id}", null) != asset.hash) {
+            if (notifyUser(app, "Open the store to install ${asset.label}"))
+                settings.edit().putString("notified.${app.id}", asset.hash).apply()
+        }
         progress("Update available")
         return
     }
@@ -98,6 +111,7 @@ internal fun Context.update(app: App, automatic: Boolean, checkOnly: Boolean = f
         progress("Verifying signature…")
         val apk = archive(file)
         require(compatible(app, apk, Build.VERSION.SDK_INT))
+        if (asset.code != null) require(archiveMatches(asset, apk))
         settings.edit().putLong(key, apk.code).apply()
         if (current != null && apk.code <= current.code) {
             progress("Up to date")
@@ -120,8 +134,16 @@ class UpdateJob : JobService() {
     override fun onStartJob(params: JobParameters): Boolean {
         running = storeExecutor.submit {
             var retry = false
+            val snapshot = try {
+                CatalogRepository.refresh(this)
+            } catch (_: Exception) {
+                retry = true
+                CatalogRepository.cached(this)
+            }
+            val apps = snapshot?.apps?.filter { CatalogRepository.eligible(it) }
+                ?: if (settings.getLong("catalogGeneration", 0) == 0L) App.catalog else emptyList()
             // Install the store last because package replacement may terminate this process.
-            for (app in App.catalog + App.Store) {
+            for (app in apps + App.Store) {
                 if (Thread.currentThread().isInterrupted || !settings.getBoolean("auto", false)) return@submit
                 try {
                     update(app, true) { message ->
