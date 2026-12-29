@@ -1,5 +1,7 @@
 # Amanfucci Store
 
+[Engineering handbook](docs/README.md) · [Catalog format](docs/catalog.md) · [Release and recovery guide](docs/operations.md) · [Design decisions](docs/decisions.md)
+
 A single-publisher Android store for Android 8.0 and newer. It is an independent distribution built in this F-Droid client fork. The store uses a separate package, `io.github.amanfucci.store`, and can coexist with upstream F-Droid. It has no repository editor, third-party index, arbitrary download link or shared-file installer.
 
 ## Installing or upgrading

@@ -1,6 +1,6 @@
 ## Amanfucci Store for Android
 
-[Download the latest signed APK](https://github.com/amanfucci/fdroidclient/releases/latest/download/Amanfucci-Store-signed.apk) · [Setup and build instructions](store/README.md)
+[Download the latest signed APK](https://github.com/amanfucci/fdroidclient/releases/latest/download/Amanfucci-Store-signed.apk) · [Setup and build instructions](store/README.md) · [Store engineering handbook](store/docs/README.md)
 
 Amanfucci Store 1.2 discovers signed Android releases in a verified catalog. It updates installed apps and itself. If you have 1.0, install the new APK over it once, keeping your data. The upstream client documentation follows.
 
