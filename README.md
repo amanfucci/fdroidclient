@@ -2,7 +2,7 @@
 
 [Download the latest signed APK](https://github.com/amanfucci/fdroidclient/releases/latest/download/Amanfucci-Store-signed.apk) · [Setup and build instructions](store/README.md)
 
-Amanfucci Store 1.1 updates itself and nine signed Android apps. If you have 1.0, install the new APK over it once, keeping your data. The upstream client documentation follows.
+Amanfucci Store 1.2 discovers signed Android releases in a verified catalog. It updates installed apps and itself. If you have 1.0, install the new APK over it once, keeping your data. The upstream client documentation follows.
 
 # F-Droid Client
 

@@ -69,6 +69,7 @@ internal fun Context.commit(asset: Asset, file: File, apk: Identity, automatic: 
             require(!Thread.currentThread().isInterrupted)
             if (automatic) require(settings.getBoolean("auto", false) && installed(app) == current)
             require(settings.edit().putInt("session.${app.id}", sessionId)
+                .putString("installTitle.${app.id}", app.title)
                 .putString("pending.${app.id}", asset.hash)
                 .putLong("started.${app.id}", System.currentTimeMillis())
                 .putString("status.${app.id}", "Waiting for Android").commit())
@@ -85,19 +86,20 @@ internal fun Context.forget(app: App) {
     val id = settings.getInt("session.${app.id}", -1)
     if (id >= 0) runCatching { packageManager.packageInstaller.abandonSession(id) }
     settings.edit().remove("session.${app.id}").remove("status.${app.id}").apply()
-    requireNotNull(getSystemService(NotificationManager::class.java)).cancel(app.ordinal + 1)
+    requireNotNull(getSystemService(NotificationManager::class.java)).cancel(app.id, 1)
 }
 
-internal fun Context.notifyUser(app: App, message: String, prompt: Intent? = null) {
+internal fun Context.notifyUser(app: App, message: String, prompt: Intent? = null): Boolean {
     val manager = requireNotNull(getSystemService(NotificationManager::class.java))
-    if (!manager.areNotificationsEnabled()) return
+    if (!manager.areNotificationsEnabled()) return false
     val channel = "updates"
     manager.createNotificationChannel(NotificationChannel(channel, "App updates", NotificationManager.IMPORTANCE_DEFAULT))
     val target = (prompt ?: Intent(this, StoreActivity::class.java)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-    val action = PendingIntent.getActivity(this, app.ordinal, target, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+    val action = PendingIntent.getActivity(this, app.id.hashCode(), target, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
     val notification = Notification.Builder(this, channel).setSmallIcon(R.drawable.notify)
         .setContentTitle(app.title).setContentText(message).setContentIntent(action).setAutoCancel(true).build()
-    manager.notify(app.ordinal + 1, notification)
+    manager.notify(app.id, 1, notification)
+    return true
 }
 
 class InstallResult : BroadcastReceiver() {
@@ -105,7 +107,11 @@ class InstallResult : BroadcastReceiver() {
         val session = intent.getIntExtra(PackageInstaller.EXTRA_SESSION_ID, -1)
         if (session < 0 || intent.action != "install.$session") return
         val prefs = context.settings
-        val app = App.entries.singleOrNull { prefs.getInt("session.${it.id}", -1) == session } ?: return
+        // The process may restart or the app may leave the feed before Android replies.
+        val id = prefs.all.entries.singleOrNull { it.key.startsWith("session.") && it.value == session }
+            ?.key?.removePrefix("session.") ?: return
+        val app = App.entries.firstOrNull { it.id == id }
+            ?: App(prefs.getString("installTitle.$id", null) ?: id, "", id, "")
         val status = intent.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE)
         if (status == PackageInstaller.STATUS_PENDING_USER_ACTION) {
             @Suppress("DEPRECATION")
@@ -127,7 +133,7 @@ class InstallResult : BroadcastReceiver() {
         val skipped = if (status == PackageInstaller.STATUS_SUCCESS) null else prefs.getString("pending.${app.id}", null)
         prefs.edit().remove("session.${app.id}").remove("pending.${app.id}")
             .putString("status.${app.id}", message).putString("manual.${app.id}", skipped).apply()
-        requireNotNull(context.getSystemService(NotificationManager::class.java)).cancel(app.ordinal + 1)
+        requireNotNull(context.getSystemService(NotificationManager::class.java)).cancel(app.id, 1)
         if (StoreActivity.visible == null) context.notifyUser(app, message)
     }
 }

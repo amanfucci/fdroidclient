@@ -24,7 +24,7 @@ internal object Releases {
                 connection.instanceFollowRedirects = false
                 connection.connectTimeout = 12_000
                 connection.readTimeout = 20_000
-                connection.setRequestProperty("User-Agent", "Amanfucci-Store/1.0")
+                connection.setRequestProperty("User-Agent", "Amanfucci-Store/1.2")
                 connection.setRequestProperty("Accept-Encoding", "identity")
                 when (connection.responseCode) {
                     200 -> return connection.inputStream.use(handle)
@@ -45,9 +45,9 @@ internal object Releases {
             throw InterruptedIOException()
     }
 
-    fun latest(app: App): Asset {
+    fun metadata(url: String): String {
         val deadline = SystemClock.elapsedRealtime() + 45_000
-        return read(app.api) { input ->
+        return read(url) { input ->
             val bytes = ByteArrayOutputStream()
             val buffer = ByteArray(16384)
             while (true) {
@@ -57,8 +57,18 @@ internal object Releases {
                 if (bytes.size() + n > 2_097_152) throw IOException()
                 bytes.write(buffer, 0, n)
             }
-            resolve(app, JSONArray(bytes.toString("UTF-8")), Build.SUPPORTED_ABIS.toList())
+            bytes.toString("UTF-8")
         }
+    }
+
+    fun latest(app: App): Asset {
+        val listing = app.listing
+        if (listing != null) {
+            require(listing.generated >= System.currentTimeMillis() / 1000 - CATALOG_LIFETIME)
+            return listing.asset(app, Build.SUPPORTED_ABIS.toList(), Build.VERSION.SDK_INT)
+                ?: throw IOException("No compatible variant")
+        }
+        return resolve(app, JSONArray(metadata(app.api)), Build.SUPPORTED_ABIS.toList())
     }
 
     fun download(asset: Asset, file: File, progress: (Int) -> Unit) {

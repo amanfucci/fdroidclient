@@ -7,34 +7,41 @@ import org.json.JSONArray
 const val SIGNER = "9da2a180622992e0d3197455166b1b07a2cb3f974410bfc375c2320eecf6182b"
 const val MAX_APK = 536870912L
 
-enum class App(val title: String, val repo: String, val id: String, val category: String) {
-    Caffeine("Caffeine Health", "CaffeineHealth", "com.uc.caffeine", "Caffeine tracker"),
-    Kori("Kori", "Kori", "org.yangdai.kori", "Notes"),
-    Macro("MacroBandit", "macrobandit", "at.macrobandit.app", "Nutrition"),
-    Med("MedTimer", "medTimer", "com.futsch1.medtimer", "Medication reminders"),
-    Mood("Mood Fieldnotes", "mood-cairns", "io.github.amanfucci.moodcairns", "Mood journal"),
-    Shelf("ShelfTally", "baly_groceries_tracker", "io.github.amanfucci.shelftally", "Groceries"),
-    Studia("Studia", "studia", "com.khawar.studia", "Study timer"),
-    Tend("Tend", "tend", "com.jksalcedo.tend", "Relationships"),
-    Vector("Vectorint", "Vectorint", "io.github.kamui2040.vectorint", "Expenses"),
-    Store("Amanfucci Store", "fdroidclient", "io.github.amanfucci.store", "Store updates");
-
+class App(
+    val title: String, val repo: String, val id: String, val category: String,
+    val listing: Listing? = null, val icon: String = ""
+) {
+    // Bootstrap identities for offline first launch and the independent self-update channel.
     companion object {
-        val catalog = entries.filterNot { it == Store }
+        val Caffeine = App("Caffeine Health", "CaffeineHealth", "com.uc.caffeine", "Caffeine tracker")
+        val Kori = App("Kori", "Kori", "org.yangdai.kori", "Notes")
+        val Macro = App("MacroBandit", "macrobandit", "at.macrobandit.app", "Nutrition")
+        val Med = App("MedTimer", "medTimer", "com.futsch1.medtimer", "Medication reminders")
+        val Mood = App("Mood Fieldnotes", "mood-cairns", "io.github.amanfucci.moodcairns", "Mood journal")
+        val Shelf = App("ShelfTally", "baly_groceries_tracker", "io.github.amanfucci.shelftally", "Groceries")
+        val Studia = App("Studia", "studia", "com.khawar.studia", "Study timer")
+        val Tend = App("Tend", "tend", "com.jksalcedo.tend", "Relationships")
+        val Vector = App("Vectorint", "Vectorint", "io.github.kamui2040.vectorint", "Expenses")
+        val Store = App("Amanfucci Store", "fdroidclient", "io.github.amanfucci.store", "Store updates")
+        val catalog = listOf(Caffeine, Kori, Macro, Med, Mood, Shelf, Studia, Tend, Vector)
+        val entries = catalog + Store
     }
+
+    override fun equals(other: Any?) = other is App && id == other.id
+    override fun hashCode() = id.hashCode()
 
     val releases get() = "https://github.com/amanfucci/$repo/releases"
     val api get() = "https://api.github.com/repos/amanfucci/$repo/releases?per_page=20"
 }
 
-data class Asset(val app: App, val tag: String, val name: String, val size: Long, val hash: String) {
+data class Asset(val app: App, val tag: String, val name: String, val size: Long, val hash: String, val code: Long? = null, val minSdk: Int? = null) {
     val url get() = "${app.releases}/download/$tag/$name"
-    val label get() = tag.removePrefix("signed-v").dropLast(9)
+    val label get() = app.listing?.version ?: tag.removePrefix("signed-v").dropLast(9)
 }
 
 private val storeTag = Regex("signed-v[0-9]+[.][0-9]+[.][0-9]+-[a-f0-9]{8}")
-private val tagPattern = Regex("signed-v[A-Za-z0-9][A-Za-z0-9._-]{0,119}-[a-f0-9]{8}")
-private val filePattern = Regex("[A-Za-z0-9][A-Za-z0-9_.-]{0,148}-signed[.]apk")
+internal val tagPattern = Regex("signed-v[A-Za-z0-9][A-Za-z0-9._-]{0,119}-[a-f0-9]{8}")
+internal val filePattern = Regex("[A-Za-z0-9][A-Za-z0-9_.-]{0,148}-signed[.]apk")
 private val abiPattern = Regex("(?:^|-)(arm64-v8a|armeabi-v7a|x86_64|x86|universal)(?:-|[.])")
 private val digestPattern = Regex("sha256:[a-f0-9]{64}")
 
@@ -80,7 +87,7 @@ fun resolve(app: App, releases: JSONArray, abis: List<String>): Asset {
 
 fun safeEndpoint(url: URL): Boolean =
     url.protocol == "https" && url.port in setOf(-1, 443) && url.userInfo == null &&
-        url.host in setOf("api.github.com", "github.com", "release-assets.githubusercontent.com",
+        url.host in setOf("raw.githubusercontent.com", "api.github.com", "github.com", "release-assets.githubusercontent.com",
             "objects.githubusercontent.com", "github-releases.githubusercontent.com")
 
 data class Identity(val id: String, val code: Long, val signer: String, val minSdk: Int, val debug: Boolean)

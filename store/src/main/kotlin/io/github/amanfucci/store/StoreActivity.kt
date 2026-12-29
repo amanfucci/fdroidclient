@@ -5,7 +5,10 @@ import android.app.Activity
 import android.app.NotificationManager
 import android.content.Intent
 import android.content.SharedPreferences
+import android.graphics.BitmapFactory
 import android.graphics.Color
+import android.widget.ImageView
+import java.util.Base64
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.net.Uri
@@ -36,6 +39,9 @@ class StoreActivity : Activity(), SharedPreferences.OnSharedPreferenceChangeList
     private val rows = mutableMapOf<App, Pair<TextView, Button>>()
     private val tasks = mutableMapOf<App, Future<*>>()
     private val activity = mutableMapOf<App, String>()
+    private lateinit var list: LinearLayout
+    private lateinit var catalogInfo: TextView
+    private var displayed: Snapshot? = null
     private lateinit var summary: TextView
     private lateinit var automatic: Switch
     private lateinit var refresh: Button
@@ -135,33 +141,62 @@ class StoreActivity : Activity(), SharedPreferences.OnSharedPreferenceChangeList
         refresh = button("Refresh") { reload() }
         strip.addView(refresh)
         feed.block(strip, 20)
-        App.catalog.forEach { app ->
+        catalogInfo = label("", 13, muted)
+        feed.block(catalogInfo, 6)
+        list = panel()
+        feed.block(list)
+        feed.block(label("Only signed releases from github.com/amanfucci. Each APK is checked against its package and signing certificate. Apps signed by someone else are left untouched.", 13, muted), 18)
+        feed.block(button("Source & licenses") {
+            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/amanfucci/fdroidclient/tree/master/store")))
+        }, 12)
+        showCatalog(CatalogRepository.current)
+        reload(force = false)
+    }
+
+    private fun showCatalog(snapshot: Snapshot?) {
+        displayed = snapshot
+        list.removeAllViews()
+        rows.clear()
+        catalogInfo.text = if (snapshot == null) "Built-in list" else
+            "Verified catalog · ${DateUtils.getRelativeTimeSpanString(snapshot.generated * 1000L)}"
+        val apps = snapshot?.apps ?: App.catalog
+        apps.forEachIndexed { index, app ->
             val row = panel(true).apply {
                 background = rounded(Color.WHITE, 20)
                 setPadding(12.dp, 14.dp, 12.dp, 14.dp)
             }
-            val color = listOf(0xffe6f4ce, 0xffe1e9fa, 0xffffe7cd, 0xffe7e2fb)[app.ordinal % 4].toInt()
-            row.addView(label(app.title.take(1), 22, ink, true).apply {
+            val color = listOf(0xffe6f4ce, 0xffe1e9fa, 0xffffe7cd, 0xffe7e2fb)[index % 4].toInt()
+            val icon = if (app.icon.isBlank()) null else runCatching {
+                val data = Base64.getDecoder().decode(app.icon)
+                val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                BitmapFactory.decodeByteArray(data, 0, data.size, options)
+                require(options.outMimeType == "image/png" && options.outHeight in 1..96 && options.outWidth in 1..96)
+                BitmapFactory.decodeByteArray(data, 0, data.size)
+            }.getOrNull()
+            if (icon != null) row.addView(ImageView(this).apply {
+                setImageBitmap(icon)
+                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+            }, 44.dp, 44.dp)
+            else row.addView(label(app.title.take(1), 22, ink, true).apply {
                 gravity = Gravity.CENTER
                 background = rounded(color, 14)
                 importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
             }, 44.dp, 44.dp)
             val info = panel().apply { setPadding(12.dp, 0, 8.dp, 0) }
             info.block(label(app.title, 16, ink, true))
-            info.block(label(app.category, 13, muted), 2)
+            info.block(label(app.category, 13, muted).apply {
+                maxLines = 2
+                ellipsize = android.text.TextUtils.TruncateAt.END
+            }, 2)
             val status = label("", 12, green)
             info.block(status, 3)
             row.grow(info)
             val action = button("Install") { select(app) }
             row.addView(action)
             rows[app] = status to action
-            feed.block(row, 10)
+            list.block(row, 10)
         }
-        feed.block(label("Only signed releases from github.com/amanfucci. Each APK is checked against its package and signing certificate. Apps signed by someone else are left untouched.", 13, muted), 18)
-        feed.block(button("Source & licenses") {
-            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/amanfucci/fdroidclient/tree/master/store")))
-        }, 12)
-        if (System.currentTimeMillis() - settings.getLong("catalog", 0) > 3600000L) reload()
+        render()
     }
 
     private fun toast(text: String) = Toast.makeText(this, text, Toast.LENGTH_LONG).show()
@@ -214,28 +249,41 @@ class StoreActivity : Activity(), SharedPreferences.OnSharedPreferenceChangeList
             status == "Update available" -> "Install store update"
             else -> "Check for store updates"
         }
+        val snapshot = CatalogRepository.current
+        if (snapshot !== displayed) {
+            showCatalog(snapshot)
+            return
+        }
+        val unavailable = snapshot == null && settings.getLong("catalogGeneration", 0L) != 0L
+        if (unavailable) catalogInfo.text = "Refresh required · saved catalog unavailable"
         var count = 0
         for ((app, views) in rows) {
             val (line, button) = views
             val installed = installed(app)
             val incompatible = installed != null && (installed.signer != SIGNER || installed.debug)
             if (installed != null) count++
-            val release = settings.getString("release.${app.id}", null)
-            val status = settings.getString("status.${app.id}", null)
+            val variant = app.listing?.asset(app, Build.SUPPORTED_ABIS.toList(), Build.VERSION.SDK_INT)
+            val unsupported = app.listing != null && variant == null
+            val release = app.listing?.version ?: settings.getString("release.${app.id}", null)
+            val status = settings.getString("status.${app.id}", null)?.takeIf {
+                variant == null || variant.hash == settings.getString("hash.${app.id}", null)
+            }
             line.text = when {
+                unavailable -> "Refresh required"
+                unsupported -> "Incompatible device"
                 incompatible -> "Different signing key"
                 app in activity -> activity[app]
                 installed == null && status in listOf("Installed", "Up to date") -> release ?: "Ready to install"
-                else -> listOfNotNull(release?.let { "v$it" }, status).joinToString(" · ").ifEmpty { "Signed GitHub builds" }
+                else -> listOfNotNull(release?.let { "v" + it.removePrefix("v") }, status).joinToString(" · ").ifEmpty { "Signed GitHub builds" }
             }
             button.text = when {
                 app in tasks -> "Cancel"
-                incompatible -> "Skipped"
+                incompatible || unsupported -> "Skipped"
                 settings.contains("session.${app.id}") -> "Retry"
                 installed == null -> "Install"
                 else -> "Update"
             }
-            button.isEnabled = !incompatible
+            button.isEnabled = !incompatible && !unsupported && !unavailable
             button.contentDescription = "${button.text} ${app.title}"
         }
         val checked = settings.getLong("lastAuto", 0)
@@ -243,26 +291,30 @@ class StoreActivity : Activity(), SharedPreferences.OnSharedPreferenceChangeList
             if (checked > 0) "\nLast check ${DateUtils.getRelativeTimeSpanString(checked)}" else ""
     }
 
-    private fun reload() {
+    private fun reload(force: Boolean = true) {
         refresh.isEnabled = false
         refresh.text = "Checking…"
         val context = applicationContext
         storeExecutor.submit {
-            var failed = false
-            for (app in App.catalog) {
-                try {
-                    val asset = Releases.latest(app)
-                    context.remember(asset)
-                } catch (_: Exception) {
-                    failed = true
-                }
-            }
-            if (!failed) context.settings.edit().putLong("catalog", System.currentTimeMillis()).apply()
+            val cached = CatalogRepository.cached(context)
+            if (cached != null) runOnUiThread { if (!isDestroyed && displayed !== cached) showCatalog(cached) }
+            val due = System.currentTimeMillis() - context.settings.getLong("indexChecked", 0L) !in 0..3600000L
+            val failed = if (force || cached == null || due) runCatching {
+                CatalogRepository.refresh(context)
+                context.settings.edit().putLong("indexChecked", System.currentTimeMillis()).apply()
+            }.isFailure else false
             runOnUiThread {
                 if (!isDestroyed) {
                     refresh.isEnabled = true
                     refresh.text = "Refresh"
-                    if (failed) toast("Some releases could not be refreshed. Try again later.")
+                    render()
+                    if (failed) catalogInfo.text = when {
+                        displayed != null -> "Couldn’t refresh · showing saved catalog"
+                        settings.getLong("catalogGeneration", 0) > 0 -> "Refresh required · saved catalog unavailable"
+                        else -> "Couldn’t refresh · built-in list"
+                    } else displayed?.let {
+                        catalogInfo.text = "Verified catalog · ${DateUtils.getRelativeTimeSpanString(it.generated * 1000L)}"
+                    }
                 }
             }
         }
@@ -285,12 +337,19 @@ class StoreActivity : Activity(), SharedPreferences.OnSharedPreferenceChangeList
         tasks[app] = storeExecutor.submit {
             try {
                 context.update(app, false, checkOnly) { message ->
-                    runOnUiThread { if (app in tasks) { activity[app] = message; render() } }
+                    runOnUiThread {
+                        if (app in tasks) {
+                            activity[app] = message
+                            if (app == App.Store) storeStatus.text = "Store v$storeVersion · $message"
+                            else rows[app]?.first?.text = message
+                        }
+                    }
                     if (message == "Up to date" || message == "Update available" || message.startsWith("Different signing key"))
                         context.settings.edit().putString("status.${app.id}", message).apply()
                 }
             } catch (e: Exception) {
                 val reason = when (e) {
+                    is CatalogChanged -> "Catalog changed · refresh"
                     is RateLimited -> "GitHub limit · retry later"
                     is IllegalArgumentException -> "Check APK, storage or permission"
                     else -> "Download failed · retry"
