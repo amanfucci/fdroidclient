@@ -39,6 +39,9 @@ class StoreActivity : Activity(), SharedPreferences.OnSharedPreferenceChangeList
     private lateinit var summary: TextView
     private lateinit var automatic: Switch
     private lateinit var refresh: Button
+    private lateinit var storeStatus: TextView
+    private lateinit var storeButton: Button
+    private val storeVersion by lazy { packageManager.getPackageInfo(packageName, 0).versionName }
     private var requested: App? = null
     private var enableAfterPermission = false
     private val Int.dp get() = (this * resources.displayMetrics.density).toInt()
@@ -82,6 +85,7 @@ class StoreActivity : Activity(), SharedPreferences.OnSharedPreferenceChangeList
 
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
+        restoreSchedule()
         val feed = panel()
         val scroll = ScrollView(this).apply { addView(feed) }
         feed.setPadding(18.dp, 24.dp, 18.dp, 32.dp)
@@ -116,14 +120,22 @@ class StoreActivity : Activity(), SharedPreferences.OnSharedPreferenceChangeList
             }
         }
         header.block(automatic, 12)
-        header.block(label("Checks installed apps twice daily on unmetered networks. Android may ask you to confirm.", 13, Color.WHITE))
+        header.block(label("Checks this store and installed apps twice daily on unmetered networks. Android may ask you to confirm.", 13, Color.WHITE))
+        storeStatus = label("", 13, lime)
+        header.block(storeStatus, 14)
+        storeButton = button("Check for store updates") {
+            val install = settings.getString("status.${App.Store.id}", null) == "Update available" ||
+                settings.contains("session.${App.Store.id}")
+            select(App.Store, checkOnly = !install)
+        }
+        header.block(storeButton, 8)
         feed.block(header)
         val strip = panel(true)
         strip.grow(label("All apps", 21, ink, true))
         refresh = button("Refresh") { reload() }
         strip.addView(refresh)
         feed.block(strip, 20)
-        App.entries.forEach { app ->
+        App.catalog.forEach { app ->
             val row = panel(true).apply {
                 background = rounded(Color.WHITE, 20)
                 setPadding(12.dp, 14.dp, 12.dp, 14.dp)
@@ -191,6 +203,17 @@ class StoreActivity : Activity(), SharedPreferences.OnSharedPreferenceChangeList
     override fun onSharedPreferenceChanged(prefs: SharedPreferences, key: String?) = render()
 
     private fun render() {
+        val store = App.Store
+        val status = activity[store] ?: settings.getString("status.${store.id}", null)
+        val available = settings.getString("release.${store.id}", null)
+        val message = if (status == "Update available" && available != null) "v$available available" else status
+        storeStatus.text = listOfNotNull("Store v$storeVersion", message).joinToString(" · ")
+        storeButton.text = when {
+            store in tasks -> "Cancel"
+            settings.contains("session.${store.id}") -> "Retry store update"
+            status == "Update available" -> "Install store update"
+            else -> "Check for store updates"
+        }
         var count = 0
         for ((app, views) in rows) {
             val (line, button) = views
@@ -226,7 +249,7 @@ class StoreActivity : Activity(), SharedPreferences.OnSharedPreferenceChangeList
         val context = applicationContext
         storeExecutor.submit {
             var failed = false
-            for (app in App.entries) {
+            for (app in App.catalog) {
                 try {
                     val asset = Releases.latest(app)
                     context.remember(asset)
@@ -245,14 +268,14 @@ class StoreActivity : Activity(), SharedPreferences.OnSharedPreferenceChangeList
         }
     }
 
-    private fun select(app: App) {
+    private fun select(app: App, checkOnly: Boolean = false) {
         tasks.remove(app)?.let {
             it.cancel(true)
             activity.remove(app)
             render()
             return
         }
-        if (!packageManager.canRequestPackageInstalls()) {
+        if (!checkOnly && !packageManager.canRequestPackageInstalls()) {
             requested = app
             permission()
             return
@@ -261,9 +284,10 @@ class StoreActivity : Activity(), SharedPreferences.OnSharedPreferenceChangeList
         activity[app] = "Queued"
         tasks[app] = storeExecutor.submit {
             try {
-                context.update(app, false) { message ->
+                context.update(app, false, checkOnly) { message ->
                     runOnUiThread { if (app in tasks) { activity[app] = message; render() } }
-                    if (message == "Up to date") context.settings.edit().putString("status.${app.id}", message).apply()
+                    if (message == "Up to date" || message == "Update available" || message.startsWith("Different signing key"))
+                        context.settings.edit().putString("status.${app.id}", message).apply()
                 }
             } catch (e: Exception) {
                 val reason = when (e) {
