@@ -32,7 +32,9 @@ class CatalogTest {
             .put(release(app,file).put("tag_name","v1")).put(release(app,"debug-signed.apk"))
         assertTrue(runCatching { resolve(app, feed, arm) }.isFailure)
         assertEquals(file, resolve(app, feed.put(valid), arm).name)
-        assertEquals(9, App.entries.map { it.id }.distinct().size)
+        assertEquals(9, App.catalog.map { it.id }.distinct().size)
+        assertFalse(App.Store in App.catalog)
+        assertEquals(10, App.entries.map { it.id }.distinct().size)
     }
 
     @Test fun rejectsAmbiguityAndForeignRepositories() {
@@ -65,6 +67,37 @@ class CatalogTest {
         for (bad in listOf(old,old.copy(code=99),next.copy(signer="other"),next.copy(debug=true),
                 next.copy(id=App.Kori.id),next.copy(minSdk=37)))
             assertFalse(allowed(app,bad,old,36,true))
+    }
+
+    @Test fun storeReleasesUseTheForkAndOneSpecificAsset() {
+        val store = App.Store
+        val name = "Amanfucci-Store-signed.apk"
+        val valid = release(store, name, "SHA256SUMS")
+        val missingDigest = release(store, name)
+        missingDigest.getJSONArray("assets").getJSONObject(0).remove("digest")
+        val rejected = JSONArray().put(release(store, file)).put(release(app, name))
+            .put(release(store, name).put("draft", true))
+            .put(release(store, name).put("prerelease", true)).put(missingDigest)
+        assertTrue(runCatching { resolve(store, rejected, arm) }.isFailure)
+        val asset = resolve(store, rejected.put(valid), arm)
+        assertEquals("https://github.com/amanfucci/fdroidclient/releases/download/$tag/$name", asset.url)
+        assertEquals("1.2.0", asset.label)
+        assertTrue(runCatching { resolve(store, JSONArray().put(release(store, name, name)), arm) }.isFailure)
+    }
+
+    @Test fun storeUpgradeRequiresSamePackageAndKeyAndIncreasingCode() {
+        val store = App.Store
+        val installed = Identity("io.github.amanfucci.store", 2, SIGNER, 26, false)
+        val upgrade = installed.copy(code = 3)
+        for (auto in listOf(false, true)) {
+            assertTrue(allowed(store, upgrade, installed, 35, auto))
+            assertFalse(allowed(store, upgrade, null, 35, auto))
+            assertFalse(allowed(store, upgrade, installed.copy(signer = "other"), 35, auto))
+            for (bad in listOf(installed, installed.copy(code = 1), upgrade.copy(id = app.id),
+                    upgrade.copy(debug = true), upgrade.copy(signer = "other"), upgrade.copy(minSdk = 36))) {
+                assertFalse(allowed(store, bad, installed, 35, auto))
+            }
+        }
     }
 
     @Test fun verifiesStreamThroughEof() {

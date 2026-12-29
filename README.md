@@ -1,6 +1,8 @@
 ## Amanfucci Store for Android
 
-[Store setup, automatic updates and building the APK](store/README.md). This fork ships a separate store for the nine signed amanfucci apps. The upstream client documentation follows.
+[Download the latest signed APK](https://github.com/amanfucci/fdroidclient/releases/latest/download/Amanfucci-Store-signed.apk) · [Setup and build instructions](store/README.md)
+
+Amanfucci Store 1.1 updates itself and nine signed Android apps. If you have 1.0, install the new APK over it once, keeping your data. The upstream client documentation follows.
 
 # F-Droid Client
 
