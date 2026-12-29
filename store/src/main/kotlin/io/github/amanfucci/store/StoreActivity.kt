@@ -274,7 +274,7 @@ class StoreActivity : Activity(), SharedPreferences.OnSharedPreferenceChangeList
                 incompatible -> "Different signing key"
                 app in activity -> activity[app]
                 installed == null && status in listOf("Installed", "Up to date") -> release ?: "Ready to install"
-                else -> listOfNotNull(release?.let { "v$it" }, status).joinToString(" · ").ifEmpty { "Signed GitHub builds" }
+                else -> listOfNotNull(release?.let { "v" + it.removePrefix("v") }, status).joinToString(" · ").ifEmpty { "Signed GitHub builds" }
             }
             button.text = when {
                 app in tasks -> "Cancel"

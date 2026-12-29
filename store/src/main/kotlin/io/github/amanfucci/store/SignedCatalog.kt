@@ -15,11 +15,11 @@ private val repoPattern = Regex("[A-Za-z0-9_][A-Za-z0-9_.-]{0,99}")
 private val hashPattern = Regex("[a-f0-9]{64}")
 private val platforms = setOf("universal", "arm64-v8a", "armeabi-v7a", "x86", "x86_64")
 
-data class Variant(val abi: String, val name: String, val size: Long, val hash: String, val code: Long, val minSdk: Int)
+data class Variant(val abi: String, val name: String, val size: Long, val hash: String, val code: Long, val minSdk: Int, val native: List<String>)
 data class Listing(val generated: Long, val tag: String, val version: String, val variants: List<Variant>) {
     fun asset(app: App, abis: List<String>, sdk: Int): Asset? {
         for (abi in abis + "universal") {
-            val file = variants.singleOrNull { it.abi == abi && it.minSdk <= sdk } ?: continue
+            val file = variants.singleOrNull { it.abi == abi && it.minSdk <= sdk && (it.native.isEmpty() || it.native.any { cpu -> cpu in abis }) } ?: continue
             return Asset(app, tag, file.name, file.size, file.hash, file.code, file.minSdk)
         }
         return null
@@ -84,7 +84,11 @@ internal fun verifyCatalog(
             require(abi in platforms && abis.add(abi) && names.add(name))
             require(filePattern.matches(name) && !name.contains("debug", true))
             require(hashPattern.matches(hash) && size in 1..MAX_APK && code > 0 && minSdk in 1..1000)
-            Variant(abi, name, size, hash, code, minSdk)
+            val native = file.optJSONArray("platforms")?.let { values ->
+                require(abi == "universal" && values.length() in 1..8)
+                (0 until values.length()).map { values.getString(it) }
+            }.orEmpty()
+            Variant(abi, name, size, hash, code, minSdk, native)
         }
         App(item.text("title", 80), repo, id, item.text("description", 200, true).ifBlank { repo },
             Listing(generated, tag, item.text("version", 80), variants), icon)
